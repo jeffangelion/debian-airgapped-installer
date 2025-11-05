@@ -4,11 +4,11 @@ Script for including desired packages in Debian .iso installer and autoinstallin
 
 ### Arguments
 ```
-—input       [REQUIRED] path to Debian installer .iso file to modify
-—packages    [REQUIRED] names of apt packages to include
-—mirror      custom network mirror to download apt packages from (if none, defaults to http://deb.debian.org/debian)
-—keep-files  do not remove working directory and/or its content after creating modified Debian installer .iso
-—output      path to save modified Debian installer .iso file (if none, defaults to same directory as —input with -modified suffix)
+--input       [REQUIRED] path to Debian installer .iso file to modify
+--packages    [REQUIRED] names of apt packages to include
+--mirror      custom network mirror to download apt packages from (if none, defaults to http://deb.debian.org/debian)
+--keep-files  do not remove working directory and/or its content after creating modified Debian installer .iso
+--output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)
 ```
 
 ### Requirements
