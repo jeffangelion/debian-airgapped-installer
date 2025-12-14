@@ -22,7 +22,7 @@ Script for including desired packages in Debian .iso installer and autoinstallin
 
 ### Usage example
 ```shell
-root@debian:/# ./debian-airgapped-installer.sh —input debian-12.12.0-amd64-netinst.iso —packages "ifenslave bridge-utils vlan openssh-server"
+root@debian:/# ./debian-airgapped-installer.sh --input debian-12.12.0-amd64-netinst.iso --packages "ifenslave bridge-utils vlan openssh-server"
 Extracting MBR from debian-12.12.0-amd64-netinst.iso
 Extracting files from debian-12.12.0-amd64-netinst.iso to /tmp/tmp.jIH9hnNu2K/iso-content
 Debian release: bookworm
