@@ -479,6 +479,14 @@ done
 info "Calculating new checksums"
 sed -i '/MD5Sum:/,$d' "$new_files"/dists/"$debian_release"/Release
 apt-ftparchive release "$new_files"/dists/"$debian_release" >> "$new_files"/dists/"$debian_release"/Release
+
+for sig in Release.gpg InRelease; do
+  if [[ -e "$new_files/dists/$debian_release/$sig" ]]; then
+    rm -f -- "$new_files/dists/$debian_release/$sig"
+    warn "Removed stale $sig; modified ISO is unsigned"
+  fi
+done
+
 info "Generating md5sum.txt"
 (
   cd "$new_files" || exit 1
