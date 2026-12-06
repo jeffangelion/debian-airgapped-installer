@@ -11,7 +11,12 @@ Script for including desired packages in Debian .iso installer and autoinstallin
 --output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)
 --no-auto-install  do not mark packages as required (they will be available in the ISO repository, but not installed automatically)
 --working-dir  parent directory for temporary files; a unique subdirectory is created inside it (default: system temp directory)
+-q, --quiet    only warnings and errors; suppress progress
+-v, --verbose  stream output from external tools
+    --debug    verbose plus shell tracing (set -x)
 ```
+
+By default the script prints its own progress, captures external tool output and shows it only if a command fails. `--verbose` streams that output; `--debug` also enables `set -x`. Errors and warnings are never suppressed. `--quiet` cannot be combined with `--verbose`/`--debug`.
 
 ### Requirements
 + [bsdtar](https://packages.debian.org/sid/libarchive-tools)

@@ -9,6 +9,72 @@ set -euo pipefail
 # bsdtar -- libarchive-tools
 # xorriso -- xorriso
 
+verbosity=1
+quiet_requested=0
+verbose_requested=0
+
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+  color_yellow=$'\033[0;33m'
+  color_green=$'\033[0;32m'
+  color_reset=$'\033[0m'
+else
+  color_yellow=''
+  color_green=''
+  color_reset=''
+fi
+
+if [[ -t 2 && -z "${NO_COLOR:-}" ]]; then
+  color_warn=$'\033[0;33m'
+  color_warn_reset=$'\033[0m'
+else
+  color_warn=''
+  color_warn_reset=''
+fi
+
+function info {
+  if (( verbosity >= 1 )); then
+    printf '%s%s%s\n' "$color_yellow" "$*" "$color_reset"
+  fi
+}
+
+function success {
+  if (( verbosity >= 1 )); then
+    printf '%s%s%s\n' "$color_green" "$*" "$color_reset"
+  fi
+}
+
+function warn {
+  printf '%sWARNING: %s%s\n' "$color_warn" "$*" "$color_warn_reset" >&2
+}
+
+function run {
+  local out="$working_dir/cmd.out"
+  local err="$working_dir/cmd.err"
+  local status=0
+
+  : >"$out"
+  : >"$err"
+
+  if (( verbosity >= 2 )); then
+    printf '+ %s\n' "$*" >&2
+    "$@" || status=$?
+  elif (( verbosity == 1 )); then
+    "$@" >"$out" 2>"$err" || status=$?
+  else
+    "$@" >"$out" 2>"$err" || status=$?
+  fi
+
+  if (( status != 0 )); then
+    printf '\nCommand failed (%d): %s\n' "$status" "$*" >&2
+    if (( verbosity < 2 )); then
+      [[ -s "$out" ]] && cat "$out" >&2
+      [[ -s "$err" ]] && cat "$err" >&2
+    fi
+  fi
+
+  return "$status"
+}
+
 function usage {
   printf "Usage: %s --input path/to/iso --packages \"package1 package2 .. packageN\" [ARGUMENTS]\n" "$(basename "$0")"
   echo "Arguments:"
@@ -19,6 +85,9 @@ function usage {
   echo "--output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)"
   echo "--no-auto-install  do not mark packages as required (available in ISO repository, but not installed automatically)"
   echo "--working-dir  parent directory for temporary files (default: system temp directory)"
+  echo "-q, --quiet   only warnings and errors; suppress progress"
+  echo "-v, --verbose stream output from external tools"
+  echo "    --debug   verbose plus shell tracing (set -x)"
   exit 0
 }
 
@@ -28,7 +97,7 @@ function cleanup {
 
   if [[ -n "${working_dir:-}" && "$working_dir" != "/" ]]; then
     if (( keep_files )); then
-      printf '\033[0;33mWorking directory kept: %s\033[0m\n' "$working_dir"
+      warn "Working directory kept: $working_dir"
     else
       chmod -R u+w -- "$working_dir" 2>/dev/null || true
       rm -rf -- "$working_dir"
@@ -39,12 +108,12 @@ function cleanup {
 }
 
 function apt_wrapper {
-  read -ra apt_options <<< "$1"
-  apt "${apt_options[@]}" \
+  run apt-get \
   -o pkgCacheGen::Essential=none \
   -o Dir::Etc::sourcelist="$apt_cache_dir"/sources.list \
   -o Dir::Cache::archives="$apt_cache_dir" \
-  -o Dir::Cache="$apt_cache_dir" &>/dev/null
+  -o Dir::Cache="$apt_cache_dir" \
+  "$@"
 }
 
 input_iso=""
@@ -59,6 +128,21 @@ work_dir_base=""
 
 while [[ $# -gt 0 ]]; do
   case $1 in
+  -q | --quiet)
+  quiet_requested=1
+  verbosity=0
+  shift # past argument
+  ;;
+  -v | --verbose)
+  verbose_requested=1
+  verbosity=2
+  shift # past argument
+  ;;
+  --debug)
+  verbose_requested=1
+  verbosity=3
+  shift # past argument
+  ;;
   --input)
   shift # past argument
   input_iso=$1
@@ -102,7 +186,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -z "$needed_packages" ]] && echo "No custom packages, exiting..." && exit 0
+if (( quiet_requested && verbose_requested )); then
+  printf 'Error: --quiet cannot be combined with --verbose/--debug\n' >&2
+  exit 2
+fi
+
+if (( verbosity >= 3 )); then
+  PS4='+ ${BASH_SOURCE}:${LINENO}: '
+  set -x
+fi
+
+[[ -z "$needed_packages" ]] && info "No custom packages, exiting..." && exit 0
 
 # Variables
 mirror_url="${debian_mirror:-http://deb.debian.org/debian}"
@@ -134,27 +228,27 @@ mbr_template="$working_dir"/isohdpfx.bin
 read -ra needed_packages <<< "$needed_packages"
 
 # Extract MBR template file to disk
-printf '\033[0;33mExtracting MBR from %s\033[0m\n' "$input_iso"
-dd if="$input_iso" bs=432 count=1 of="$mbr_template" &>/dev/null
+info "Extracting MBR from $input_iso"
+dd if="$input_iso" bs=432 count=1 of="$mbr_template" status=none
 
 # Extract input_iso files to new_files
 # TODO: better cleanup before extracting
-printf '\033[0;33mExtracting files from %s to %s\033[0m\n' "$input_iso" "$new_files"
+info "Extracting files from $input_iso to $new_files"
 mkdir -p "$new_files"
-rm -rf "${new_files:?}"/* &>/dev/null || true
-bsdtar -C "$new_files" -xf "$input_iso" &>/dev/null
+rm -rf "${new_files:?}"/* || true
+run bsdtar -C "$new_files" -xf "$input_iso"
 
 # Get Debian release codename
 debian_release=$(grep -e './dists/[a-z]*/Release' "$new_files"/md5sum.txt | awk -F/ '{print $3}')
-printf '\033[0;33mDebian release: %s\033[0m\n' "$debian_release"
+info "Debian release: $debian_release"
 
 # Make new_files content writable
 chmod -R +w "$new_files"
 
 # Create APT cache directory
-printf '\033[0;33mCreating temp APT cache directory: %s\033[0m\n' "$apt_cache_dir"
+info "Creating temp APT cache directory: $apt_cache_dir"
 mkdir -p "$apt_cache_dir"
-rm "${apt_cache_dir:?}"/* &>/dev/null || true
+rm -rf "${apt_cache_dir:?}"/* || true
 
 # Create custom APT sources.list for needed_packages
 # TODO: add DEB882 support
@@ -163,32 +257,32 @@ deb $mirror_url $debian_release $mirror_components
 EOF
 
 # Populate APT cache
-printf '\033[0;33mPopulating APT cache\033[0m\n'
-apt_wrapper "update"
+info "Populating APT cache"
+apt_wrapper update
 
 # Download needed_packages
 for i in "${needed_packages[@]}"; do
-  printf '\033[0;33mDownloading custom package: %s\033[0m\n' "$i"
-  apt_wrapper "install --download-only --reinstall -y $i"
+  info "Downloading custom package: $i"
+  apt_wrapper install --download-only --reinstall -y "$i"
 done
 
 # Repopulate APT cache after 'poisoning' it
-printf '\033[0;33mRepopulating APT cache\033[0m\n'
-apt update &>/dev/null
+info "Repopulating APT cache"
+run apt update
 
 # Create folder for needed_packages
 # TODO: place needed_packages to same paths as in network mirror?
-printf '\033[0;33mCreating pool directory for custom packages: %s\033[0m\n' "$new_files"/pool/main/custom
+info "Creating pool directory for custom packages: $new_files/pool/main/custom"
 mkdir -p "$new_files"/pool/main/custom
 
 # Move needed_packages to new_files
-printf '\033[0;33mMoving custom packages to pool\033[0m\n'
+info "Moving custom packages to pool"
 mv "$apt_cache_dir"/*.deb "$new_files"/pool/main/custom
 
 # Generate override
 # By setting package priority to 'required', it will be installed by default
 # More: https://wiki.debian.org/FtpMaster/Override
-printf '\033[0;33mGenerating override file: %s\033[0m\n' "$indices_dir"/override
+info "Generating override file: $indices_dir/override"
 mkdir -p "$indices_dir"
 rm -rf "${indices_dir:?}"/*
 : >"$indices_dir"/override
@@ -199,7 +293,7 @@ if (( auto_install )); then
 fi
 
 # Generate config-deb
-printf '\033[0;33mGenerating config-deb: %s\033[0m\n' "$config_deb"
+info "Generating config-deb: $config_deb"
 cat >"$config_deb" << EOF
 Dir {
   ArchiveDir "$new_files";
@@ -221,14 +315,14 @@ Default {
 EOF
 
 # Generate Packages.gz file
-printf '\033[0;33mGenerating Packages.gz file\033[0m\n'
-apt-ftparchive generate "$config_deb" &>/dev/null
+info "Generating Packages.gz file"
+run apt-ftparchive generate "$config_deb"
 
 # Generate Release file
-printf '\033[0;33mCalculating new checksums\033[0m\n'
+info "Calculating new checksums"
 sed -i '/MD5Sum:/,$d' "$new_files"/dists/"$debian_release"/Release
 apt-ftparchive release "$new_files"/dists/"$debian_release" >> "$new_files"/dists/"$debian_release"/Release
-printf '\033[0;33mGenerating md5sum.txt\033[0m\n'
+info "Generating md5sum.txt"
 (
   cd "$new_files" || exit 1
   find . -type f \
@@ -243,8 +337,8 @@ printf '\033[0;33mGenerating md5sum.txt\033[0m\n'
 chmod -R -w "$new_files"
 
 # Create the new ISO image
-printf '\033[0;33mCreating modified ISO: %s\033[0m\n' "$output_iso"
-xorriso -as mkisofs \
+info "Creating modified ISO: $output_iso"
+run xorriso -as mkisofs \
   -r -V "$iso_label" \
   -o "$output_iso" \
   -J -joliet-long -cache-inodes \
@@ -255,8 +349,8 @@ xorriso -as mkisofs \
   -eltorito-alt-boot \
   -e boot/grub/efi.img \
   -no-emul-boot -isohybrid-gpt-basdat -isohybrid-apm-hfsplus \
-  "$new_files" &>/dev/null
+  "$new_files"
 
-printf '\033[0;32mModified ISO successfully created: %s\033[0m\n' "$output_iso"
+success "Modified ISO successfully created: $output_iso"
 
 exit 0
