@@ -10,6 +10,7 @@ Script for including desired packages in Debian .iso installer and autoinstallin
 --keep-files  do not remove working directory and/or its content after creating modified Debian installer .iso
 --output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)
 --no-auto-install  do not mark packages as required (they will be available in the ISO repository, but not installed automatically)
+--working-dir  parent directory for temporary files; a unique subdirectory is created inside it (default: system temp directory)
 ```
 
 ### Requirements

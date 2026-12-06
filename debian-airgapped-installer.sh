@@ -18,6 +18,7 @@ function usage {
   echo "--keep-files  do not remove working directory and/or its content after creating modified Debian installer .iso"
   echo "--output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)"
   echo "--no-auto-install  do not mark packages as required (available in ISO repository, but not installed automatically)"
+  echo "--working-dir  parent directory for temporary files (default: system temp directory)"
   exit 0
 }
 
@@ -36,6 +37,7 @@ needed_packages=""
 output_iso=""
 keep_files=1
 auto_install=1
+work_dir_base=""
 
 [[ $# -eq 0 ]] && usage
 
@@ -69,6 +71,15 @@ while [[ $# -gt 0 ]]; do
   shift # past argument
   auto_install=0
   ;;
+  --working-dir)
+  shift # past argument
+  if [[ $# -eq 0 || -z "$1" ]]; then
+    printf 'Error: --working-dir requires a path\n' >&2
+    exit 2
+  fi
+  work_dir_base=$1
+  shift # past value
+  ;;
   *)
   usage
   ;;
@@ -81,7 +92,18 @@ done
 mirror_url="${debian_mirror:-http://deb.debian.org/debian}"
 mirror_components='main'
 iso_label=$(xorriso -indev "$input_iso" 2>&1 | grep 'Volume id' | awk -F\' '{print $2}')
-working_dir="$(mktemp -d)"
+working_dir=""
+if [[ -n "$work_dir_base" ]]; then
+  if [[ -e "$work_dir_base" && ! -d "$work_dir_base" ]]; then
+    printf 'Error: --working-dir is not a directory: %s\n' "$work_dir_base" >&2
+    exit 2
+  fi
+  mkdir -p -- "$work_dir_base"
+  work_dir_base=$(realpath -e -- "$work_dir_base")
+  working_dir=$(mktemp -d -- "$work_dir_base/debian-airgapped-installer.XXXXXXXX")
+else
+  working_dir=$(mktemp -d)
+fi
 new_files="$working_dir"/iso-content
 apt_cache_dir="$working_dir"/apt-cache
 config_deb="$working_dir"/config-deb
