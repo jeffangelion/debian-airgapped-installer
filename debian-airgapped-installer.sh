@@ -424,6 +424,57 @@ EOF
 info "Generating Packages.gz file"
 run apt-ftparchive generate "$config_deb"
 
+# Keep all compressed Packages variants in sync with the regenerated index
+packages_dir="$new_files/dists/$debian_release/main/binary-$target_arch"
+for variant in "$packages_dir"/Packages.*; do
+  [[ -e "$variant" ]] || continue
+  case "${variant##*.}" in
+  gz)
+    gzip -9n -c "$packages_dir/Packages" >"$variant"
+    ;;
+  xz)
+    if command -v xz >/dev/null; then
+      xz -9e -c "$packages_dir/Packages" >"$variant"
+    else
+      rm -f -- "$variant"
+    fi
+    ;;
+  bz2)
+    if command -v bzip2 >/dev/null; then
+      bzip2 -9 -c "$packages_dir/Packages" >"$variant"
+    else
+      rm -f -- "$variant"
+    fi
+    ;;
+  zst)
+    if command -v zstd >/dev/null; then
+      zstd -19 -c "$packages_dir/Packages" >"$variant"
+    else
+      rm -f -- "$variant"
+    fi
+    ;;
+  lz4)
+    if command -v lz4 >/dev/null; then
+      lz4 -9 -c "$packages_dir/Packages" >"$variant"
+    else
+      rm -f -- "$variant"
+    fi
+    ;;
+  lzma)
+    if command -v lzma >/dev/null; then
+      lzma -9 -c "$packages_dir/Packages" >"$variant"
+    else
+      rm -f -- "$variant"
+    fi
+    ;;
+  *)
+    rm -f -- "$variant"
+    ;;
+  esac
+done
+[[ -f "$packages_dir/Packages.gz" ]] ||
+  gzip -9n -c "$packages_dir/Packages" >"$packages_dir/Packages.gz"
+
 # Generate Release file
 info "Calculating new checksums"
 sed -i '/MD5Sum:/,$d' "$new_files"/dists/"$debian_release"/Release
