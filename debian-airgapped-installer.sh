@@ -96,19 +96,21 @@ function run {
 }
 
 function usage {
-  printf "Usage: %s --input path/to/iso --packages \"package1 package2 .. packageN\" [ARGUMENTS]\n" "$(basename "$0")"
-  echo "Arguments:"
-  echo "--input       [REQUIRED] path to Debian installer .iso file to modify"
-  echo "--packages    [REQUIRED] names of apt packages to include"
-  echo "--mirror      custom network mirror to download apt packages from (if none, defaults to http://deb.debian.org/debian)"
-  echo "--keep-files  keep the working directory and print its path after creating modified Debian installer .iso"
-  echo "--output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)"
-  echo "--no-auto-install  do not mark packages as required (available in ISO repository, but not installed automatically)"
-  echo "--working-dir  parent directory for temporary files (default: system temp directory)"
-  echo "--arch        target architecture (default: detected from ISO)"
-  echo "-q, --quiet   only warnings and errors; suppress progress"
-  echo "-v, --verbose stream output from external tools"
-  echo "    --debug   verbose plus shell tracing (set -x)"
+  cat <<EOF
+Usage: $(basename "$0") --input path/to/iso --packages "package1 package2 .. packageN" [ARGUMENTS]
+Arguments:
+--input       [REQUIRED] path to Debian installer .iso file to modify
+--packages    [REQUIRED] names of apt packages to include
+--mirror      custom network mirror to download apt packages from (if none, defaults to http://deb.debian.org/debian)
+--keep-files  keep the working directory and print its path after creating modified Debian installer .iso
+--output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)
+--no-auto-install  do not mark packages as required (available in ISO repository, but not installed automatically)
+--working-dir  parent directory for temporary files (default: system temp directory)
+--arch        target architecture (default: detected from ISO)
+-q, --quiet   only warnings and errors; suppress progress
+-v, --verbose stream output from external tools
+    --debug   verbose plus shell tracing (set -x)
+EOF
 }
 
 function cleanup {
