@@ -17,6 +17,7 @@ function usage {
   echo "--mirror      custom network mirror to download apt packages from (if none, defaults to http://deb.debian.org/debian)"
   echo "--keep-files  do not remove working directory and/or its content after creating modified Debian installer .iso"
   echo "--output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)"
+  echo "--no-auto-install  do not mark packages as required (available in ISO repository, but not installed automatically)"
   exit 0
 }
 
@@ -34,6 +35,7 @@ debian_mirror=""
 needed_packages=""
 output_iso=""
 keep_files=1
+auto_install=1
 
 [[ $# -eq 0 ]] && usage
 
@@ -62,6 +64,10 @@ while [[ $# -gt 0 ]]; do
   --keep-files)
   shift # past argument
   keep_files=0
+  ;;
+  --no-auto-install)
+  shift # past argument
+  auto_install=0
   ;;
   *)
   usage
@@ -144,11 +150,12 @@ mv "$apt_cache_dir"/*.deb "$new_files"/pool/main/custom
 printf '\033[0;33mGenerating override file: %s\033[0m\n' "$indices_dir"/override
 mkdir -p "$indices_dir"
 rm -rf "${indices_dir:?}"/*
-for i in "${needed_packages[@]}"; do
-cat >>"$indices_dir"/override << EOF
-$i required admin
-EOF
-done
+: >"$indices_dir"/override
+if (( auto_install )); then
+  for i in "${needed_packages[@]}"; do
+    printf '%s required admin\n' "$i" >>"$indices_dir"/override
+  done
+fi
 
 # Generate config-deb
 printf '\033[0;33mGenerating config-deb: %s\033[0m\n' "$config_deb"
