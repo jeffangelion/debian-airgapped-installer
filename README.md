@@ -23,6 +23,8 @@ By default the script prints its own progress, captures external tool output and
 + [xorriso](https://packages.debian.org/sid/xorriso)
 + [Debian .iso](http://get.debian.org/images/)
 
+The build host APT state is not modified: package lists, status, preferences and cache are kept in the working directory.
+
 ### Recommendations
 + consider using netinstall .iso since it's more lightweight
 + consider using [debootstrap](https://wiki.debian.org/Debootstrap) for giving APT on your Debian buildhost (and yourself) much less headache (also allows building on non-Debian hosts)

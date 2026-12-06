@@ -111,8 +111,14 @@ function apt_wrapper {
   run apt-get \
   -o pkgCacheGen::Essential=none \
   -o Dir::Etc::sourcelist="$apt_cache_dir"/sources.list \
-  -o Dir::Cache::archives="$apt_cache_dir" \
-  -o Dir::Cache="$apt_cache_dir" \
+  -o Dir::Etc::sourceparts="$apt_cache_dir"/empty.d \
+  -o Dir::Etc::preferences="/dev/null" \
+  -o Dir::Etc::preferencesparts="$apt_cache_dir"/empty.d \
+  -o Dir::State::lists="$apt_cache_dir"/lists \
+  -o Dir::State::status="$apt_cache_dir"/status \
+  -o Dir::State::extended_states="$apt_cache_dir"/extended_states \
+  -o Dir::Cache="$apt_cache_dir"/cache \
+  -o Dir::Cache::archives="$apt_cache_dir"/archives \
   "$@"
 }
 
@@ -249,6 +255,13 @@ chmod -R +w "$new_files"
 info "Creating temp APT cache directory: $apt_cache_dir"
 mkdir -p "$apt_cache_dir"
 rm -rf "${apt_cache_dir:?}"/* || true
+mkdir -p "$apt_cache_dir"/{lists,cache,archives}
+cp /var/lib/dpkg/status "$apt_cache_dir"/status
+if [[ -f /var/lib/apt/extended_states ]]; then
+  cp /var/lib/apt/extended_states "$apt_cache_dir"/extended_states
+else
+  : >"$apt_cache_dir"/extended_states
+fi
 
 # Create custom APT sources.list for needed_packages
 # TODO: add DEB882 support
@@ -266,10 +279,6 @@ for i in "${needed_packages[@]}"; do
   apt_wrapper install --download-only --reinstall -y "$i"
 done
 
-# Repopulate APT cache after 'poisoning' it
-info "Repopulating APT cache"
-run apt update
-
 # Create folder for needed_packages
 # TODO: place needed_packages to same paths as in network mirror?
 info "Creating pool directory for custom packages: $new_files/pool/main/custom"
@@ -277,7 +286,7 @@ mkdir -p "$new_files"/pool/main/custom
 
 # Move needed_packages to new_files
 info "Moving custom packages to pool"
-mv "$apt_cache_dir"/*.deb "$new_files"/pool/main/custom
+mv "$apt_cache_dir"/archives/*.deb "$new_files"/pool/main/custom
 
 # Generate override
 # By setting package priority to 'required', it will be installed by default
