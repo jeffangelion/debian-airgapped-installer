@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-Identifier: AGPL-3.0-or-later
 set -euo pipefail
+export LC_ALL=C
 
 # Sources:
 # https://wiki.debian.org/DebianInstaller/Modify/CD
@@ -330,7 +331,15 @@ done
 # Variables
 mirror_url="${debian_mirror:-http://deb.debian.org/debian}"
 mirror_components='main'
-iso_label=$(xorriso -indev "$input_iso" 2>&1 | grep 'Volume id' | awk -F\' '{print $2}')
+if ! xorriso_output=$(xorriso -indev "$input_iso" 2>&1); then
+  printf '%s\n' "$xorriso_output" >&2
+  die "cannot read ISO volume label from $input_iso"
+fi
+iso_label=$(awk -F"'" '/Volume id/ { print $2; exit }' <<<"$xorriso_output")
+if [[ -z "$iso_label" ]]; then
+  printf '%s\n' "$xorriso_output" >&2
+  die "cannot read ISO volume label from $input_iso"
+fi
 working_dir=""
 if [[ -n "$work_dir_base" ]]; then
   if [[ -e "$work_dir_base" && ! -d "$work_dir_base" ]]; then
@@ -375,11 +384,17 @@ rm -rf "${new_files:?}"/* || true
 run bsdtar -C "$new_files" -xf "$input_iso"
 
 # Get Debian release codename
-debian_release=$(grep -e './dists/[a-z]*/Release' "$new_files"/md5sum.txt | awk -F/ '{print $3}')
+mapfile -d '' -t release_files < <(
+  find "$new_files/dists" -mindepth 2 -maxdepth 2 -type f -name Release -print0
+)
+if (( ${#release_files[@]} != 1 )); then
+  die "expected exactly one dists/*/Release file, found ${#release_files[@]}"
+fi
+release_file=${release_files[0]}
+debian_release=$(basename -- "$(dirname -- "$release_file")")
 info "Debian release: $debian_release"
 
 # Get target architecture
-release_file="$new_files/dists/$debian_release/Release"
 if [[ -z "$target_arch" ]]; then
   target_arch=$(awk '/^Architectures:/ { print $2; exit }' "$release_file")
 fi
