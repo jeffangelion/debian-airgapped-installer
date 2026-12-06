@@ -109,22 +109,22 @@ root@debian:/#
 A wise man once said:
 > How am I supposed to set up a bonding interface while accessing network mirror to download ifenslave requires bonding interface?
 
-An other wise man replied:
+Another wise man replied:
 > Yeah, you're right, we need to do something with it
 
-So, here am I, none of two above, cracking this task by slapping together publically available knowledge
+So, here am I, neither of the two above, cracking this task by slapping together publicly available knowledge
 
 Now, once and for all, you CAN install Debian with all required packages on airgapped (permanently or temporarily) systems
 
 ### Too hardcore, eh?
 Normally, you wouldn't need such solution, there are other (more fitting) options:
 + [Fully Automatic Installation](https://fai-project.org/FAIme/): Consider using it if you DO NOT need tweaking your disk configuration precisely, since it's fully unattended (thus the name)
-+ [live-build](https://live-team.pages.debian.net/live-manual/html/live-manual/index.en.html): Consider using it if you need create your custom live environment (without any installation)
++ [live-build](https://live-team.pages.debian.net/live-manual/html/live-manual/index.en.html): Consider using it if you need to create your custom live environment (without any installation)
 
 ### Thanks
 + Thousands of people and organisations — for disabling [Debian PopCon](https://popcon.debian.org/) and/or installing Debian on Internet-disabled systems
 + Debian team — for not including packages for advanced network management (i.e. ifenslave, vlan, bridge-utils) even on DVD-1 based on popularity contest telemetry
-+ My colleagues — for asking right question
++ My colleagues — for asking the right question
 + My boss — for giving (indirect) motivation
 
 ### Sources:
