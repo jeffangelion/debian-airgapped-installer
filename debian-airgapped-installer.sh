@@ -52,6 +52,20 @@ function die {
   exit 2
 }
 
+function default_output_iso {
+  case "$1" in
+  *.iso)
+    printf '%s-modified.iso\n' "${1%.iso}"
+    ;;
+  *.ISO)
+    printf '%s-modified.iso\n' "${1%.ISO}"
+    ;;
+  *)
+    printf '%s-modified.iso\n' "$1"
+    ;;
+  esac
+}
+
 function run {
   local out="$working_dir/cmd.out"
   local err="$working_dir/cmd.err"
@@ -335,8 +349,23 @@ new_files="$working_dir"/iso-content
 apt_cache_dir="$working_dir"/apt-cache
 config_deb="$working_dir"/config-deb
 indices_dir="$working_dir"/indices
-output_iso="${output_iso:-${input_iso::-4}-modified.iso}"
 mbr_template="$working_dir"/isohdpfx.bin
+
+if [[ -z "$output_iso" ]]; then
+  output_iso=$(default_output_iso "$input_iso")
+fi
+
+if [[ "$(realpath -m -- "$input_iso")" == "$(realpath -m -- "$output_iso")" ]]; then
+  die "--output must differ from --input"
+fi
+if [[ -d "$output_iso" ]]; then
+  die "--output points to a directory: $output_iso"
+fi
+
+output_dir=$(dirname -- "$output_iso")
+if [[ ! -d "$output_dir" || ! -w "$output_dir" ]]; then
+  die "output directory is not writable: $output_dir"
+fi
 
 # Extract input_iso files to new_files
 # TODO: better cleanup before extracting
