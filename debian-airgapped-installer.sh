@@ -123,6 +123,85 @@ function apt_wrapper {
   "$@"
 }
 
+function extract_packages_index {
+  local base=$1
+  local out="$apt_cache_dir/iso-Packages"
+  local candidate
+
+  for candidate in "$base"/Packages "$base"/Packages.gz "$base"/Packages.xz "$base"/Packages.bz2 "$base"/Packages.zst "$base"/Packages.lz4; do
+    [[ -f "$candidate" ]] || continue
+    case "$candidate" in
+    *.gz)
+      gzip -dc "$candidate" >"$out"
+      ;;
+    *.xz)
+      command -v xz >/dev/null || die "required tool not found: xz"
+      xz -dc "$candidate" >"$out"
+      ;;
+    *.bz2)
+      command -v bzip2 >/dev/null || die "required tool not found: bzip2"
+      bzip2 -dc "$candidate" >"$out"
+      ;;
+    *.zst)
+      command -v zstd >/dev/null || die "required tool not found: zstd"
+      zstd -dc "$candidate" >"$out"
+      ;;
+    *.lz4)
+      command -v lz4 >/dev/null || die "required tool not found: lz4"
+      lz4 -dc "$candidate" >"$out"
+      ;;
+    *)
+      cat "$candidate" >"$out"
+      ;;
+    esac
+    printf '%s\n' "$out"
+    return 0
+  done
+
+  die "no Packages index found in $base"
+}
+
+function generate_iso_status {
+  local packages_file=$1
+  local available_file="$apt_cache_dir/available-debs"
+
+  find "$new_files/pool" -type f -name '*.deb' -printf 'pool/%P\n' | sort >"$available_file"
+
+  awk -v available_file="$available_file" '
+    BEGIN {
+      while ((getline line < available_file) > 0) {
+        available[line] = 1
+      }
+      close(available_file)
+    }
+    function flush() {
+      if (pkg != "" && ver != "" && arch != "" && fname in available) {
+        print "Package: " pkg
+        print "Status: install ok installed"
+        print "Architecture: " arch
+        print "Version: " ver
+        if (multi != "") print "Multi-Arch: " multi
+        if (essential != "") print "Essential: " essential
+        print ""
+      }
+      pkg = ""; ver = ""; arch = ""; multi = ""; essential = ""; fname = ""
+    }
+    /^Package: /      { pkg = $2 }
+    /^Version: /      { ver = $2 }
+    /^Architecture: / { arch = $2 }
+    /^Multi-Arch: /   { multi = $2 }
+    /^Essential: /    { essential = $2 }
+    /^Filename: /     { fname = $2 }
+    /^$/              { flush() }
+    END               { flush() }
+  ' "$packages_file" >"$apt_cache_dir/status"
+
+  [[ -s "$apt_cache_dir/status" ]] || {
+    printf 'Error: generated empty dpkg status from %s\n' "$packages_file" >&2
+    exit 2
+  }
+}
+
 input_iso=""
 debian_mirror=""
 needed_packages=""
@@ -277,13 +356,11 @@ chmod -R +w "$new_files"
 info "Creating temp APT cache directory: $apt_cache_dir"
 mkdir -p "$apt_cache_dir"
 rm -rf "${apt_cache_dir:?}"/* || true
-mkdir -p "$apt_cache_dir"/{lists,cache,archives}
-cp /var/lib/dpkg/status "$apt_cache_dir"/status
-if [[ -f /var/lib/apt/extended_states ]]; then
-  cp /var/lib/apt/extended_states "$apt_cache_dir"/extended_states
-else
-  : >"$apt_cache_dir"/extended_states
-fi
+mkdir -p "$apt_cache_dir"/{lists,cache,archives,empty.d}
+packages_base="$new_files/dists/$debian_release/main/binary-$target_arch"
+iso_packages=$(extract_packages_index "$packages_base")
+generate_iso_status "$iso_packages"
+: >"$apt_cache_dir"/extended_states
 
 # Create custom APT sources.list for needed_packages
 # TODO: add DEB882 support
@@ -296,10 +373,8 @@ info "Populating APT cache"
 apt_wrapper update
 
 # Download needed_packages
-for i in "${needed_packages[@]}"; do
-  info "Downloading custom package: $i"
-  apt_wrapper install --download-only --reinstall -y "$i"
-done
+info "Downloading custom packages: ${needed_packages[*]}"
+apt_wrapper install --download-only -y "${needed_packages[@]}"
 
 # Create folder for needed_packages
 # TODO: place needed_packages to same paths as in network mirror?

@@ -24,7 +24,9 @@ By default the script prints its own progress, captures external tool output and
 + [xorriso](https://packages.debian.org/sid/xorriso)
 + [Debian .iso](http://get.debian.org/images/)
 
-The build host APT state is not modified: package lists, status, preferences and cache are kept in the working directory.
+The build host APT state is not modified: package lists, status, preferences and cache are kept in the working directory. Package dependencies are resolved against a synthetic status generated from the ISO's own index, so packages installed on the build host do not affect the result.
+
+Use a mirror that matches the ISO release. A newer mirror may pull newer dependencies than the ISO base system provides.
 
 ### Recommendations
 + consider using netinstall .iso since it's more lightweight
