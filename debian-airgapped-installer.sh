@@ -47,6 +47,11 @@ function warn {
   printf '%sWARNING: %s%s\n' "$color_warn" "$*" "$color_warn_reset" >&2
 }
 
+function die {
+  printf 'Error: %s\n' "$*" >&2
+  exit 2
+}
+
 function run {
   local out="$working_dir/cmd.out"
   local err="$working_dir/cmd.err"
@@ -89,7 +94,6 @@ function usage {
   echo "-q, --quiet   only warnings and errors; suppress progress"
   echo "-v, --verbose stream output from external tools"
   echo "    --debug   verbose plus shell tracing (set -x)"
-  exit 0
 }
 
 function cleanup {
@@ -211,10 +215,17 @@ auto_install=1
 work_dir_base=""
 target_arch=""
 
-[[ $# -eq 0 ]] && usage
+if [[ $# -eq 0 ]]; then
+  usage >&2
+  exit 2
+fi
 
 while [[ $# -gt 0 ]]; do
   case $1 in
+  -h | --help)
+  usage
+  exit 0
+  ;;
   -q | --quiet)
   quiet_requested=1
   verbosity=0
@@ -231,24 +242,24 @@ while [[ $# -gt 0 ]]; do
   shift # past argument
   ;;
   --input)
-  shift # past argument
-  input_iso=$1
-  shift # past value
+  [[ $# -ge 2 ]] || die "--input requires a value"
+  input_iso=$2
+  shift 2 # past argument and value
   ;;
   --mirror)
-  shift # past argument
-  debian_mirror=$1
-  shift # past value
+  [[ $# -ge 2 ]] || die "--mirror requires a value"
+  debian_mirror=$2
+  shift 2 # past argument and value
   ;;
   --packages)
-  shift # past argument
-  needed_packages=$1
-  shift # past value
+  [[ $# -ge 2 ]] || die "--packages requires a value"
+  needed_packages=$2
+  shift 2 # past argument and value
   ;;
   --output)
-  shift # past argument
-  output_iso=$1
-  shift # past value
+  [[ $# -ge 2 ]] || die "--output requires a value"
+  output_iso=$2
+  shift 2 # past argument and value
   ;;
   --keep-files)
   shift # past argument
@@ -259,32 +270,24 @@ while [[ $# -gt 0 ]]; do
   auto_install=0
   ;;
   --working-dir)
-  shift # past argument
-  if [[ $# -eq 0 || -z "$1" ]]; then
-    printf 'Error: --working-dir requires a path\n' >&2
-    exit 2
-  fi
-  work_dir_base=$1
-  shift # past value
+  [[ $# -ge 2 ]] || die "--working-dir requires a path"
+  work_dir_base=$2
+  shift 2 # past argument and value
   ;;
   --arch)
-  shift # past argument
-  if [[ $# -eq 0 || -z "$1" ]]; then
-    printf 'Error: --arch requires a value\n' >&2
-    exit 2
-  fi
-  target_arch=$1
-  shift # past value
+  [[ $# -ge 2 ]] || die "--arch requires a value"
+  target_arch=$2
+  shift 2 # past argument and value
   ;;
   *)
-  usage
+  usage >&2
+  exit 2
   ;;
   esac
 done
 
 if (( quiet_requested && verbose_requested )); then
-  printf 'Error: --quiet cannot be combined with --verbose/--debug\n' >&2
-  exit 2
+  die "--quiet cannot be combined with --verbose/--debug"
 fi
 
 if (( verbosity >= 3 )); then
@@ -292,7 +295,23 @@ if (( verbosity >= 3 )); then
   set -x
 fi
 
-[[ -z "$needed_packages" ]] && info "No custom packages, exiting..." && exit 0
+[[ -n "$input_iso" ]] || die "--input is required"
+[[ -f "$input_iso" && -r "$input_iso" ]] || die "cannot read input ISO: $input_iso"
+[[ -z "$debian_mirror" || "$debian_mirror" != *$'\n'* ]] || die "invalid --mirror value"
+[[ -z "$output_iso" || "$output_iso" != *$'\n'* ]] || die "invalid --output value"
+
+read -ra needed_packages <<< "$needed_packages"
+(( ${#needed_packages[@]} > 0 )) || die "--packages must not be empty"
+
+for pkg in "${needed_packages[@]}"; do
+  [[ "$pkg" != -* && "$pkg" != *[[:space:]]* ]] ||
+    die "invalid package name: $pkg"
+done
+
+for tool in bsdtar xorriso apt-get apt-ftparchive dd md5sum find awk sed grep sort xargs gzip realpath mktemp basename dirname cat; do
+  command -v "$tool" >/dev/null ||
+    die "required tool not found: $tool (apt-utils provides apt-ftparchive)"
+done
 
 # Variables
 mirror_url="${debian_mirror:-http://deb.debian.org/debian}"
@@ -301,8 +320,7 @@ iso_label=$(xorriso -indev "$input_iso" 2>&1 | grep 'Volume id' | awk -F\' '{pri
 working_dir=""
 if [[ -n "$work_dir_base" ]]; then
   if [[ -e "$work_dir_base" && ! -d "$work_dir_base" ]]; then
-    printf 'Error: --working-dir is not a directory: %s\n' "$work_dir_base" >&2
-    exit 2
+    die "--working-dir is not a directory: $work_dir_base"
   fi
   mkdir -p -- "$work_dir_base"
   work_dir_base=$(realpath -e -- "$work_dir_base")
@@ -319,9 +337,6 @@ config_deb="$working_dir"/config-deb
 indices_dir="$working_dir"/indices
 output_iso="${output_iso:-${input_iso::-4}-modified.iso}"
 mbr_template="$working_dir"/isohdpfx.bin
-
-# Split needed_packages string by whitespaces with 'read -a' and here-string (<<<)
-read -ra needed_packages <<< "$needed_packages"
 
 # Extract input_iso files to new_files
 # TODO: better cleanup before extracting
@@ -542,5 +557,3 @@ run xorriso -as mkisofs \
   "$new_files"
 
 success "Modified ISO successfully created: $output_iso"
-
-exit 0
