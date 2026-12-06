@@ -11,6 +11,7 @@ Script for including desired packages in Debian .iso installer and autoinstallin
 --output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)
 --no-auto-install  do not mark packages as required (they will be available in the ISO repository, but not installed automatically)
 --working-dir  parent directory for temporary files; a unique subdirectory is created inside it (default: system temp directory)
+--arch         target architecture; defaults to the architecture from the ISO Release file
 -q, --quiet    only warnings and errors; suppress progress
 -v, --verbose  stream output from external tools
     --debug    verbose plus shell tracing (set -x)

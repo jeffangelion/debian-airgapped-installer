@@ -85,6 +85,7 @@ function usage {
   echo "--output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)"
   echo "--no-auto-install  do not mark packages as required (available in ISO repository, but not installed automatically)"
   echo "--working-dir  parent directory for temporary files (default: system temp directory)"
+  echo "--arch        target architecture (default: detected from ISO)"
   echo "-q, --quiet   only warnings and errors; suppress progress"
   echo "-v, --verbose stream output from external tools"
   echo "    --debug   verbose plus shell tracing (set -x)"
@@ -129,6 +130,7 @@ output_iso=""
 keep_files=0
 auto_install=1
 work_dir_base=""
+target_arch=""
 
 [[ $# -eq 0 ]] && usage
 
@@ -186,6 +188,15 @@ while [[ $# -gt 0 ]]; do
   work_dir_base=$1
   shift # past value
   ;;
+  --arch)
+  shift # past argument
+  if [[ $# -eq 0 || -z "$1" ]]; then
+    printf 'Error: --arch requires a value\n' >&2
+    exit 2
+  fi
+  target_arch=$1
+  shift # past value
+  ;;
   *)
   usage
   ;;
@@ -233,10 +244,6 @@ mbr_template="$working_dir"/isohdpfx.bin
 # Split needed_packages string by whitespaces with 'read -a' and here-string (<<<)
 read -ra needed_packages <<< "$needed_packages"
 
-# Extract MBR template file to disk
-info "Extracting MBR from $input_iso"
-dd if="$input_iso" bs=432 count=1 of="$mbr_template" status=none
-
 # Extract input_iso files to new_files
 # TODO: better cleanup before extracting
 info "Extracting files from $input_iso to $new_files"
@@ -247,6 +254,21 @@ run bsdtar -C "$new_files" -xf "$input_iso"
 # Get Debian release codename
 debian_release=$(grep -e './dists/[a-z]*/Release' "$new_files"/md5sum.txt | awk -F/ '{print $3}')
 info "Debian release: $debian_release"
+
+# Get target architecture
+release_file="$new_files/dists/$debian_release/Release"
+if [[ -z "$target_arch" ]]; then
+  target_arch=$(awk '/^Architectures:/ { print $2; exit }' "$release_file")
+fi
+if [[ -z "$target_arch" ]]; then
+  printf 'Error: cannot determine target architecture\n' >&2
+  exit 2
+fi
+if [[ ! -d "$new_files/dists/$debian_release/main/binary-$target_arch" ]]; then
+  printf 'Error: no Packages index for architecture %s\n' "$target_arch" >&2
+  exit 2
+fi
+info "Target architecture: $target_arch"
 
 # Make new_files content writable
 chmod -R +w "$new_files"
@@ -313,7 +335,7 @@ TreeDefault {
   Directory "pool/";
 };
 BinDirectory "pool/main" {
-  Packages "dists/$debian_release/main/binary-amd64/Packages";
+  Packages "dists/$debian_release/main/binary-$target_arch/Packages";
   BinOverride "override";
 };
 Default {
@@ -346,18 +368,43 @@ info "Generating md5sum.txt"
 chmod -R -w "$new_files"
 
 # Create the new ISO image
+boot_opts=()
+
+if [[ -f "$new_files/isolinux/isolinux.bin" ]]; then
+  info "Extracting MBR from $input_iso"
+  dd if="$input_iso" bs=432 count=1 of="$mbr_template" status=none
+  boot_opts+=(
+    -isohybrid-mbr "$mbr_template"
+    -b isolinux/isolinux.bin
+    -c isolinux/boot.cat
+    -boot-load-size 4 -boot-info-table -no-emul-boot
+  )
+fi
+
+if [[ -f "$new_files/boot/grub/efi.img" ]]; then
+  if (( ${#boot_opts[@]} > 0 )); then
+    boot_opts+=(-eltorito-alt-boot)
+  fi
+  boot_opts+=(
+    -e boot/grub/efi.img
+    -no-emul-boot -isohybrid-gpt-basdat
+  )
+  if [[ "$target_arch" == "amd64" ]]; then
+    boot_opts+=(-isohybrid-apm-hfsplus)
+  fi
+fi
+
+if (( ${#boot_opts[@]} == 0 )); then
+  printf 'Error: no supported boot images found in ISO\n' >&2
+  exit 2
+fi
+
 info "Creating modified ISO: $output_iso"
 run xorriso -as mkisofs \
   -r -V "$iso_label" \
   -o "$output_iso" \
   -J -joliet-long -cache-inodes \
-  -isohybrid-mbr "$mbr_template" \
-  -b isolinux/isolinux.bin \
-  -c isolinux/boot.cat \
-  -boot-load-size 4 -boot-info-table -no-emul-boot \
-  -eltorito-alt-boot \
-  -e boot/grub/efi.img \
-  -no-emul-boot -isohybrid-gpt-basdat -isohybrid-apm-hfsplus \
+  "${boot_opts[@]}" \
   "$new_files"
 
 success "Modified ISO successfully created: $output_iso"
