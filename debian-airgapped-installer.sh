@@ -15,11 +15,27 @@ function usage {
   echo "--input       [REQUIRED] path to Debian installer .iso file to modify"
   echo "--packages    [REQUIRED] names of apt packages to include"
   echo "--mirror      custom network mirror to download apt packages from (if none, defaults to http://deb.debian.org/debian)"
-  echo "--keep-files  do not remove working directory and/or its content after creating modified Debian installer .iso"
+  echo "--keep-files  keep the working directory and print its path after creating modified Debian installer .iso"
   echo "--output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)"
   echo "--no-auto-install  do not mark packages as required (available in ISO repository, but not installed automatically)"
   echo "--working-dir  parent directory for temporary files (default: system temp directory)"
   exit 0
+}
+
+function cleanup {
+  local status=$?
+  trap - EXIT INT TERM
+
+  if [[ -n "${working_dir:-}" && "$working_dir" != "/" ]]; then
+    if (( keep_files )); then
+      printf '\033[0;33mWorking directory kept: %s\033[0m\n' "$working_dir"
+    else
+      chmod -R u+w -- "$working_dir" 2>/dev/null || true
+      rm -rf -- "$working_dir"
+    fi
+  fi
+
+  exit "$status"
 }
 
 function apt_wrapper {
@@ -35,7 +51,7 @@ input_iso=""
 debian_mirror=""
 needed_packages=""
 output_iso=""
-keep_files=1
+keep_files=0
 auto_install=1
 work_dir_base=""
 
@@ -65,7 +81,7 @@ while [[ $# -gt 0 ]]; do
   ;;
   --keep-files)
   shift # past argument
-  keep_files=0
+  keep_files=1
   ;;
   --no-auto-install)
   shift # past argument
@@ -104,6 +120,9 @@ if [[ -n "$work_dir_base" ]]; then
 else
   working_dir=$(mktemp -d)
 fi
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 new_files="$working_dir"/iso-content
 apt_cache_dir="$working_dir"/apt-cache
 config_deb="$working_dir"/config-deb
@@ -239,10 +258,5 @@ xorriso -as mkisofs \
   "$new_files" &>/dev/null
 
 printf '\033[0;32mModified ISO successfully created: %s\033[0m\n' "$output_iso"
-
-# Cleanup
-if [[ ! $keep_files ]]; then
-  rm -rf "$working_dir"
-fi
 
 exit 0
