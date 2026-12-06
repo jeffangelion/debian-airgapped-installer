@@ -209,9 +209,16 @@ apt-ftparchive generate "$config_deb" &>/dev/null
 printf '\033[0;33mCalculating new checksums\033[0m\n'
 sed -i '/MD5Sum:/,$d' "$new_files"/dists/"$debian_release"/Release
 apt-ftparchive release "$new_files"/dists/"$debian_release" >> "$new_files"/dists/"$debian_release"/Release
-printf '\033[0;33mNOTE: "File system loop detected" is not an error\033[0m\n'
-# shellcheck disable=SC2046
-md5sum $(find "$new_files" ! -name "md5sum.txt" ! -path "./isolinux/*" -follow -type f) > md5sum.txt
+printf '\033[0;33mGenerating md5sum.txt\033[0m\n'
+(
+  cd "$new_files" || exit 1
+  find . -type f \
+    ! -name 'md5sum.txt' \
+    ! -path './isolinux/*' \
+    -print0 |
+    sort -z |
+    xargs -0 md5sum
+) > "$new_files"/md5sum.txt
 
 # Make new_files content read-only
 chmod -R -w "$new_files"
