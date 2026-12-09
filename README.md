@@ -9,6 +9,7 @@ Script for including desired packages in Debian .iso installer and autoinstallin
 --mirror      custom network mirror to download apt packages from (if none, defaults to http://deb.debian.org/debian)
 --keep-files  keep the working directory and print its path after creating modified Debian installer .iso
 --output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)
+--manifest    write <output>.manifest next to the ISO with added packages, versions and SHA256
 --no-auto-install  do not mark packages as required (they will be available in the ISO repository, but not installed automatically)
 --working-dir  parent directory for temporary files; a unique subdirectory is created inside it (default: system temp directory)
 --arch         target architecture; defaults to the architecture from the ISO Release file
@@ -18,6 +19,8 @@ Script for including desired packages in Debian .iso installer and autoinstallin
 ```
 
 By default the script prints its own progress, captures external tool output and shows it only if a command fails. `--verbose` streams that output; `--debug` also enables `set -x`. Errors and warnings are never suppressed. `--quiet` cannot be combined with `--verbose`/`--debug`.
+
+With `--manifest`, the script writes `<output>.manifest` next to the resulting ISO. The file contains the input and output paths, Debian release, architecture, the packages actually added to the ISO (including dependencies) with their versions, and the SHA256 checksum of the output image.
 
 ### Requirements
 + [bsdtar](https://packages.debian.org/sid/libarchive-tools)
