@@ -427,10 +427,8 @@ if [[ ! -d "$output_dir" || ! -w "$output_dir" ]]; then
 fi
 
 # Extract input_iso files to new_files
-# TODO: better cleanup before extracting
 info "Extracting files from $input_iso to $new_files"
 mkdir -p "$new_files"
-rm -rf "${new_files:?}"/* || true
 run bsdtar -C "$new_files" -xf "$input_iso"
 
 # Get Debian release codename
@@ -472,7 +470,6 @@ generate_iso_status "$iso_packages"
 : >"$apt_cache_dir"/extended_states
 
 # Create custom APT sources.list for needed_packages
-# TODO: add DEB882 support
 cat >"$apt_cache_dir"/sources.list << EOF
 deb $mirror_url $debian_release $mirror_components
 EOF
@@ -486,7 +483,7 @@ info "Downloading custom packages: ${needed_packages[*]}"
 apt_wrapper install --download-only -y "${needed_packages[@]}"
 
 # Create folder for needed_packages
-# TODO: place needed_packages to same paths as in network mirror?
+# Custom packages live in their own pool; Packages records the actual Filename.
 info "Creating pool directory for custom packages: $new_files/pool/main/custom"
 mkdir -p "$new_files"/pool/main/custom
 
