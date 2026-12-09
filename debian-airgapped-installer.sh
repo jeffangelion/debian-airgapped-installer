@@ -221,6 +221,20 @@ function generate_iso_status {
     printf 'Error: generated empty dpkg status from %s\n' "$packages_file" >&2
     exit 2
   }
+
+  awk -v RS='' -F'\n' '
+    {
+      pkg = ""; ver = ""; arch = ""
+      for (i = 1; i <= NF; i++) {
+        if ($i ~ /^Package: /) pkg = substr($i, 10)
+        else if ($i ~ /^Version: /) ver = substr($i, 10)
+        else if ($i ~ /^Architecture: /) arch = substr($i, 15)
+      }
+      if (pkg != "" && ver != "" && arch != "") {
+        print pkg " " ver " " arch
+      }
+    }
+  ' "$apt_cache_dir/status" >"$apt_cache_dir/available-packages"
 }
 
 input_iso=""
@@ -325,7 +339,7 @@ for pkg in "${needed_packages[@]}"; do
     die "invalid package name: $pkg"
 done
 
-for tool in bsdtar xorriso apt-get apt-ftparchive dd md5sum find awk sed grep sort xargs gzip realpath mktemp basename dirname cat; do
+for tool in bsdtar xorriso apt-get apt-ftparchive dpkg-deb dd md5sum find awk sed grep sort xargs gzip realpath mktemp basename dirname cat; do
   command -v "$tool" >/dev/null ||
     die "required tool not found: $tool (apt-utils provides apt-ftparchive)"
 done
@@ -444,7 +458,20 @@ mkdir -p "$new_files"/pool/main/custom
 
 # Move needed_packages to new_files
 info "Moving custom packages to pool"
-mv "$apt_cache_dir"/archives/*.deb "$new_files"/pool/main/custom
+for deb in "$apt_cache_dir"/archives/*.deb; do
+  [[ -e "$deb" ]] || continue
+  pkg=$(dpkg-deb -f "$deb" Package)
+  ver=$(dpkg-deb -f "$deb" Version)
+  arch=$(dpkg-deb -f "$deb" Architecture)
+
+  if grep -Fxq "$pkg $ver $arch" "$apt_cache_dir/available-packages"; then
+    info "Package already present, skipping: $pkg $ver"
+    rm -f -- "$deb"
+    continue
+  fi
+
+  mv -- "$deb" "$new_files"/pool/main/custom/
+done
 
 # Generate override
 # By setting package priority to 'required', it will be installed by default
