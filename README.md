@@ -5,11 +5,12 @@ Script for including desired packages in Debian .iso installer and autoinstallin
 ### Arguments
 ```
 --input       [REQUIRED] path to Debian installer .iso file to modify
---packages    [REQUIRED] names of apt packages to include
+--packages    names of apt packages to include ([REQUIRED] unless --udebs is used)
 --mirror      custom network mirror to download apt packages from (if none, defaults to http://deb.debian.org/debian)
 --keep-files  keep the working directory and print its path after creating modified Debian installer .iso
 --output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)
 --manifest    write <output>.manifest next to the ISO with added packages, versions and SHA256
+--udebs       add local .udeb files (space separated)
 --no-auto-install  do not mark packages as required (they will be available in the ISO repository, but not installed automatically)
 --working-dir  parent directory for temporary files; a unique subdirectory is created inside it (default: system temp directory)
 --arch         target architecture; defaults to the architecture from the ISO Release file
@@ -20,7 +21,9 @@ Script for including desired packages in Debian .iso installer and autoinstallin
 
 By default the script prints its own progress, captures external tool output and shows it only if a command fails. `--verbose` streams that output; `--debug` also enables `set -x`. Errors and warnings are never suppressed. `--quiet` cannot be combined with `--verbose`/`--debug`.
 
-With `--manifest`, the script writes `<output>.manifest` next to the resulting ISO. The file contains the input and output paths, Debian release, architecture, the packages actually added to the ISO (including dependencies) with their versions, and the SHA256 checksum of the output image.
+With `--manifest`, the script writes `<output>.manifest` next to the resulting ISO. The file contains the input and output paths, Debian release, architecture, the udebs and packages actually added to the ISO (including dependencies) with their versions, and the SHA256 checksum of the output image.
+
+`--udebs` accepts local `.udeb` files only, space separated (like `--packages`). The script reads `Package`, `Version`, `Architecture`, `Installer-Target-Packages`, `Installer-Requires-EFI` and `Installer-Target-Architectures` from each udeb. Target `.deb` packages declared in `Installer-Target-Packages` are downloaded and indexed automatically, but are not marked as `required`. Installer-side udeb `Depends`/`Pre-Depends` are not validated here; use `d-i-modules/tools/add-udebs-to-iso.sh --check-only` when you need that check. The modules still install their target packages via `apt-install`, so the target apt must see the ISO (DVD-1 or a local repository). To load the modules automatically, add `d-i anna/choose_modules string netcfg-lag esp-raid` (or your module names) to the preseed.
 
 ### Requirements
 + [bsdtar](https://packages.debian.org/sid/libarchive-tools)

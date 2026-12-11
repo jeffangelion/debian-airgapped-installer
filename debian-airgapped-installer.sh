@@ -67,6 +67,22 @@ function default_output_iso {
   esac
 }
 
+function udeb_field {
+  local udeb=$1
+  local key=$2
+
+  dpkg-deb -f "$udeb" | awk -v key="$key" '
+    BEGIN { key = tolower(key) }
+    {
+      pos = index($0, ":")
+      if (pos > 0 && tolower(substr($0, 1, pos - 1)) == key) {
+        print substr($0, pos + 2)
+        exit
+      }
+    }
+  '
+}
+
 function generate_manifest {
   local manifest_file=$1
   local sha256
@@ -79,6 +95,12 @@ function generate_manifest {
     printf 'output_iso: %s\n' "$output_iso"
     printf 'release: %s\n' "$debian_release"
     printf 'architecture: %s\n' "$target_arch"
+    printf 'added_udebs:\n'
+    if (( ${#added_udebs[@]} > 0 )); then
+      printf '%s\n' "${added_udebs[@]}" | sort
+    else
+      printf '# none\n'
+    fi
     printf 'added_packages:\n'
     if (( ${#added_debs[@]} > 0 )); then
       for deb in "${added_debs[@]}"; do
@@ -124,14 +146,15 @@ function run {
 
 function usage {
   cat <<EOF
-Usage: $(basename "$0") --input path/to/iso --packages "package1 package2 .. packageN" [ARGUMENTS]
+Usage: $(basename "$0") --input path/to/iso (--packages "package1 .. packageN" or --udebs "path1.udeb path2.udeb") [ARGUMENTS]
 Arguments:
 --input       [REQUIRED] path to Debian installer .iso file to modify
---packages    [REQUIRED] names of apt packages to include
+--packages    names of apt packages to include (required unless --udebs is used)
 --mirror      custom network mirror to download apt packages from (if none, defaults to http://deb.debian.org/debian)
 --keep-files  keep the working directory and print its path after creating modified Debian installer .iso
 --output      path to save modified Debian installer .iso file (if none, defaults to same directory as --input with -modified suffix)
 --manifest    write <output>.manifest next to the ISO with added packages, versions and SHA256
+--udebs       add local .udeb files (space separated)
 --no-auto-install  do not mark packages as required (available in ISO repository, but not installed automatically)
 --working-dir  parent directory for temporary files (default: system temp directory)
 --arch        target architecture (default: detected from ISO)
@@ -174,7 +197,7 @@ function apt_wrapper {
 
 function extract_packages_index {
   local base=$1
-  local out="$apt_cache_dir/iso-Packages"
+  local out=${2:-"$apt_cache_dir/iso-Packages"}
   local candidate
 
   for candidate in "$base"/Packages "$base"/Packages.gz "$base"/Packages.xz "$base"/Packages.bz2 "$base"/Packages.zst "$base"/Packages.lz4; do
@@ -265,6 +288,123 @@ function generate_iso_status {
   ' "$apt_cache_dir/status" >"$apt_cache_dir/available-packages"
 }
 
+function sync_packages_variants {
+  local packages_dir=$1
+  local variant
+
+  for variant in "$packages_dir"/Packages.*; do
+    [[ -e "$variant" ]] || continue
+    case "${variant##*.}" in
+    gz)
+      gzip -9n -c "$packages_dir/Packages" >"$variant"
+      ;;
+    xz)
+      if command -v xz >/dev/null; then
+        xz -9e -c "$packages_dir/Packages" >"$variant"
+      else
+        rm -f -- "$variant"
+      fi
+      ;;
+    bz2)
+      if command -v bzip2 >/dev/null; then
+        bzip2 -9 -c "$packages_dir/Packages" >"$variant"
+      else
+        rm -f -- "$variant"
+      fi
+      ;;
+    zst)
+      if command -v zstd >/dev/null; then
+        zstd -19 -c "$packages_dir/Packages" >"$variant"
+      else
+        rm -f -- "$variant"
+      fi
+      ;;
+    lz4)
+      if command -v lz4 >/dev/null; then
+        lz4 -9 -c "$packages_dir/Packages" >"$variant"
+      else
+        rm -f -- "$variant"
+      fi
+      ;;
+    lzma)
+      if command -v lzma >/dev/null; then
+        lzma -9 -c "$packages_dir/Packages" >"$variant"
+      else
+        rm -f -- "$variant"
+      fi
+      ;;
+    *)
+      rm -f -- "$variant"
+      ;;
+    esac
+  done
+  [[ -f "$packages_dir/Packages.gz" ]] ||
+    gzip -9n -c "$packages_dir/Packages" >"$packages_dir/Packages.gz"
+}
+
+function add_udebs_to_installer_index {
+  local udeb_dir="$new_files/dists/$debian_release/main/debian-installer/binary-$target_arch"
+  local index="$working_dir/installer-Packages"
+  local udeb pkg ver arch existing
+
+  [[ -d "$udeb_dir" ]] || die "no debian-installer index for $target_arch"
+  extract_packages_index "$udeb_dir" "$index" >/dev/null
+
+  for udeb in "${udeb_specs[@]}"; do
+    pkg=$(dpkg-deb -f "$udeb" Package)
+    ver=$(dpkg-deb -f "$udeb" Version)
+    arch=$(dpkg-deb -f "$udeb" Architecture)
+
+    existing=$(awk -v pkg="$pkg" '
+      BEGIN { RS = "" }
+      {
+        split($0, lines, "\n")
+        if (lines[1] == "Package: " pkg) {
+          for (i = 1; i <= length(lines); i++) {
+            if (lines[i] ~ /^Version: /) {
+              print substr(lines[i], 10)
+              exit
+            }
+          }
+        }
+      }
+    ' "$index")
+
+    if [[ "$existing" == "$ver" ]]; then
+      info "Installer package already present, skipping: $pkg $ver"
+      continue
+    fi
+
+    cp -- "$udeb" "$new_files/pool/main/custom/$(basename -- "$udeb")"
+
+    awk -v pkg="$pkg" '
+      BEGIN { RS = ""; ORS = "\n\n" }
+      {
+        split($0, lines, "\n")
+        if (lines[1] != "Package: " pkg) print
+      }
+    ' "$index" >"$index.tmp"
+    mv -- "$index.tmp" "$index"
+
+    {
+      dpkg-deb -f "$udeb" |
+        awk '!/^(Filename|Size|MD5sum|SHA256): /'
+      printf 'Filename: pool/main/custom/%s\n' "$(basename -- "$udeb")"
+      printf 'Size: %s\n' "$(stat -c %s -- "$udeb")"
+      printf 'MD5sum: %s\n' "$(md5sum -- "$udeb" | awk '{ print $1 }')"
+      printf 'SHA256: %s\n' "$(sha256sum -- "$udeb" | awk '{ print $1 }')"
+      printf '\n'
+    } >>"$index"
+
+    added_udebs+=("$pkg $ver $arch")
+  done
+
+  if (( ${#added_udebs[@]} > 0 )); then
+    cp -- "$index" "$udeb_dir/Packages"
+    sync_packages_variants "$udeb_dir"
+  fi
+}
+
 input_iso=""
 debian_mirror=""
 needed_packages=""
@@ -275,6 +415,10 @@ work_dir_base=""
 target_arch=""
 write_manifest=0
 added_debs=()
+udeb_specs=()
+udeb_target_packages=()
+added_udebs=()
+download_packages=()
 
 if [[ $# -eq 0 ]]; then
   usage >&2
@@ -344,6 +488,12 @@ while [[ $# -gt 0 ]]; do
   write_manifest=1
   shift # past argument
   ;;
+  --udebs)
+  [[ $# -ge 2 ]] || die "--udebs requires a value"
+  read -ra more_udebs <<< "$2"
+  udeb_specs+=("${more_udebs[@]}")
+  shift 2 # past argument and value
+  ;;
   *)
   usage >&2
   exit 2
@@ -366,17 +516,54 @@ fi
 [[ -z "$output_iso" || "$output_iso" != *$'\n'* ]] || die "invalid --output value"
 
 read -ra needed_packages <<< "$needed_packages"
-(( ${#needed_packages[@]} > 0 )) || die "--packages must not be empty"
-
 for pkg in "${needed_packages[@]}"; do
   [[ "$pkg" != -* && "$pkg" != *[[:space:]]* ]] ||
     die "invalid package name: $pkg"
 done
 
-for tool in bsdtar xorriso apt-get apt-ftparchive dpkg-deb dd md5sum sha256sum find awk sed grep sort xargs gzip realpath mktemp basename dirname cat; do
+for tool in bsdtar xorriso apt-get apt-ftparchive dpkg-deb dd md5sum sha256sum stat find awk sed grep sort xargs gzip realpath mktemp basename dirname cat; do
   command -v "$tool" >/dev/null ||
     die "required tool not found: $tool (apt-utils provides apt-ftparchive)"
 done
+
+if (( ${#udeb_specs[@]} > 0 )); then
+  resolved_udebs=()
+  for udeb in "${udeb_specs[@]}"; do
+    [[ -f "$udeb" && -r "$udeb" ]] || die "cannot read udeb: $udeb"
+    [[ "$udeb" == *.udeb ]] || die "not a .udeb file: $udeb"
+
+    udeb_section=$(dpkg-deb -f "$udeb" Section 2>/dev/null || true)
+    [[ "$udeb_section" == debian-installer ]] ||
+      warn "$udeb: Section is '$udeb_section', expected debian-installer"
+
+    resolved_udebs+=("$(realpath -e -- "$udeb")")
+
+    declared_targets=$(udeb_field "$udeb" Installer-Target-Packages)
+    if [[ -n "$declared_targets" ]]; then
+      read -ra declared_pkgs <<< "${declared_targets//,/ }"
+      udeb_target_packages+=("${declared_pkgs[@]}")
+    fi
+  done
+  udeb_specs=("${resolved_udebs[@]}")
+
+  mapfile -t udeb_specs < <(
+    printf '%s\n' "${udeb_specs[@]}" | awk 'NF && !seen[$0]++'
+  )
+  if (( ${#udeb_target_packages[@]} > 0 )); then
+    mapfile -t udeb_target_packages < <(
+      printf '%s\n' "${udeb_target_packages[@]}" | awk 'NF && !seen[$0]++'
+    )
+  fi
+fi
+
+for pkg in "${udeb_target_packages[@]}"; do
+  [[ "$pkg" != -* && "$pkg" != *[[:space:]]* ]] ||
+    die "invalid target package name: $pkg"
+done
+
+if (( ${#needed_packages[@]} == 0 && ${#udeb_specs[@]} == 0 )); then
+  die "at least one --packages or --udebs value is required"
+fi
 
 # Variables
 mirror_url="${debian_mirror:-http://deb.debian.org/debian}"
@@ -456,6 +643,26 @@ if [[ ! -d "$new_files/dists/$debian_release/main/binary-$target_arch" ]]; then
 fi
 info "Target architecture: $target_arch"
 
+for udeb in "${udeb_specs[@]}"; do
+  udeb_pkg=$(dpkg-deb -f "$udeb" Package)
+  udeb_ver=$(dpkg-deb -f "$udeb" Version)
+  udeb_arch=$(dpkg-deb -f "$udeb" Architecture)
+  [[ -n "$udeb_pkg" && -n "$udeb_ver" && -n "$udeb_arch" ]] ||
+    die "udeb is missing Package/Version/Architecture: $udeb"
+  [[ "$udeb_arch" == all || "$udeb_arch" == "$target_arch" ]] ||
+    die "$udeb_pkg: architecture '$udeb_arch' does not match target '$target_arch'"
+
+  target_arches=$(udeb_field "$udeb" Installer-Target-Architectures)
+  if [[ -n "$target_arches" && " ${target_arches//,/ } " != *" $target_arch "* ]]; then
+    die "$udeb_pkg: target architecture '$target_arch' is not in '$target_arches'"
+  fi
+
+  requires_efi=$(udeb_field "$udeb" Installer-Requires-EFI)
+  if [[ "$requires_efi" == true && ! -f "$new_files/boot/grub/efi.img" ]]; then
+    die "$udeb_pkg requires an EFI boot image, but the ISO has none"
+  fi
+done
+
 # Make new_files content writable
 chmod -R +w "$new_files"
 
@@ -467,6 +674,24 @@ mkdir -p "$apt_cache_dir"/{lists,cache,archives,empty.d}
 packages_base="$new_files/dists/$debian_release/main/binary-$target_arch"
 iso_packages=$(extract_packages_index "$packages_base")
 generate_iso_status "$iso_packages"
+
+# Resolve target packages declared by udebs against the ISO first; only
+# missing ones need to be downloaded from the mirror.
+download_packages=("${needed_packages[@]}")
+for pkg in "${udeb_target_packages[@]}"; do
+  if ! awk -v pkg="$pkg" '
+    $1 == pkg { found = 1; exit }
+    END { exit !found }
+  ' "$apt_cache_dir/available-packages"; then
+    download_packages+=("$pkg")
+  fi
+done
+if (( ${#download_packages[@]} > 0 )); then
+  mapfile -t download_packages < <(
+    printf '%s\n' "${download_packages[@]}" | awk 'NF && !seen[$0]++'
+  )
+fi
+
 : >"$apt_cache_dir"/extended_states
 
 # Create custom APT sources.list for needed_packages
@@ -474,13 +699,16 @@ cat >"$apt_cache_dir"/sources.list << EOF
 deb $mirror_url $debian_release $mirror_components
 EOF
 
-# Populate APT cache
-info "Populating APT cache"
-apt_wrapper update
+# Populate APT cache and download target packages
+if (( ${#download_packages[@]} > 0 )); then
+  info "Populating APT cache"
+  apt_wrapper update
 
-# Download needed_packages
-info "Downloading custom packages: ${needed_packages[*]}"
-apt_wrapper install --download-only -y "${needed_packages[@]}"
+  info "Downloading custom packages: ${download_packages[*]}"
+  apt_wrapper install --download-only -y "${download_packages[@]}"
+else
+  info "No target packages to download"
+fi
 
 # Create folder for needed_packages
 # Custom packages live in their own pool; Packages records the actual Filename.
@@ -506,6 +734,11 @@ for deb in "$apt_cache_dir"/archives/*.deb; do
 done
 if (( ${#added_debs[@]} == 0 )); then
   info "No new packages to add"
+fi
+
+if (( ${#udeb_specs[@]} > 0 )); then
+  info "Adding installer packages to the debian-installer index"
+  add_udebs_to_installer_index
 fi
 
 # Generate override
@@ -549,54 +782,7 @@ run apt-ftparchive generate "$config_deb"
 
 # Keep all compressed Packages variants in sync with the regenerated index
 packages_dir="$new_files/dists/$debian_release/main/binary-$target_arch"
-for variant in "$packages_dir"/Packages.*; do
-  [[ -e "$variant" ]] || continue
-  case "${variant##*.}" in
-  gz)
-    gzip -9n -c "$packages_dir/Packages" >"$variant"
-    ;;
-  xz)
-    if command -v xz >/dev/null; then
-      xz -9e -c "$packages_dir/Packages" >"$variant"
-    else
-      rm -f -- "$variant"
-    fi
-    ;;
-  bz2)
-    if command -v bzip2 >/dev/null; then
-      bzip2 -9 -c "$packages_dir/Packages" >"$variant"
-    else
-      rm -f -- "$variant"
-    fi
-    ;;
-  zst)
-    if command -v zstd >/dev/null; then
-      zstd -19 -c "$packages_dir/Packages" >"$variant"
-    else
-      rm -f -- "$variant"
-    fi
-    ;;
-  lz4)
-    if command -v lz4 >/dev/null; then
-      lz4 -9 -c "$packages_dir/Packages" >"$variant"
-    else
-      rm -f -- "$variant"
-    fi
-    ;;
-  lzma)
-    if command -v lzma >/dev/null; then
-      lzma -9 -c "$packages_dir/Packages" >"$variant"
-    else
-      rm -f -- "$variant"
-    fi
-    ;;
-  *)
-    rm -f -- "$variant"
-    ;;
-  esac
-done
-[[ -f "$packages_dir/Packages.gz" ]] ||
-  gzip -9n -c "$packages_dir/Packages" >"$packages_dir/Packages.gz"
+sync_packages_variants "$packages_dir"
 
 # Generate Release file
 info "Calculating new checksums"
